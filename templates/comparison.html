@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Compare Candidates – ResumeAI ATS{% endblock %}
+{% block heading %}Compare Candidates{% endblock %}
+
+{% block content %}
+<div class="card mb-4">
+  <div class="card-body">
+    <div class="flex gap-3 items-center">
+      <div style="flex:1;">
+        <label class="text-xs text-tertiary mb-1" style="display:block;font-weight:500;">Job Description (optional)</label>
+        <textarea class="input" id="jdInput" rows="3" placeholder="Paste job description to rank by match..."></textarea>
+      </div>
+      <div style="flex-shrink:0;padding-top:18px;">
+        <button class="btn btn-primary" onclick="loadComparison()">
+          <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          Compare
+        </button>
+      </div>
+    </div>
+    <div class="flex gap-2 mt-2" id="selectedInfo"></div>
+  </div>
+</div>
+
+<div id="compareResults">
+  <div class="empty-state">
+    <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" width="48" height="48"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+    <h3>Select candidates to compare</h3>
+    <p>Go to the <a href="/candidates" style="color:var(--accent);">Candidates page</a> and select candidates using checkboxes</p>
+  </div>
+</div>
+
+<script>
+const ids = {{ ids|tojson }};
+
+async function loadComparison() {
+  const container = document.getElementById('compareResults');
+  const jd = document.getElementById('jdInput').value.trim();
+
+  if (!ids.length) {
+    container.innerHTML = '<div class="empty-state"><h3>No candidates selected</h3><p>Go to Candidates page and check the boxes</p></div>';
+    return;
+  }
+
+  container.innerHTML = '<div class="text-center text-tertiary" style="padding:60px;"><div class="spinner" style="margin:0 auto 8px;"></div>Loading comparison...</div>';
+
+  try {
+    const res = await fetch('/api/compare', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ids: ids, job_description: jd})
+    });
+    const data = await res.json();
+    const candidates = data.candidates || [];
+    renderComparison(candidates, jd);
+  } catch {
+    container.innerHTML = '<div class="empty-state"><h3>Failed to load comparison</h3></div>';
+  }
+}
+
+function renderComparison(candidates, jd) {
+  const container = document.getElementById('compareResults');
+
+  if (!candidates.length) {
+    container.innerHTML = '<div class="empty-state"><h3>No candidates found</h3></div>';
+    return;
+  }
+
+  let html = '';
+
+  if (jd) {
+    const top = candidates[0];
+    const reasons = [];
+    if (top.match_score >= 80) reasons.push('✔ Has all required skills');
+    else if (top.match_score >= 50) reasons.push('✔ Has most required skills');
+    else reasons.push('⚠ Missing several required skills');
+
+    if (top.total_exp_years >= 3) reasons.push('✔ Meets experience requirements');
+    else reasons.push('⚠ Below preferred experience');
+
+    html += `
+      <div class="analysis-box">
+        <h3>Overall Match Analysis</h3>
+        <div style="font-size:28px;font-weight:700;color:var(--accent);margin-bottom:8px;">${top.match_score || 0}%</div>
+        ${reasons.map(r => `<div class="analysis-reason"><span>${r}</span></div>`).join('')}
+      </div>`;
+  }
+
+  html += '<div class="compare-grid">';
+  candidates.forEach(c => {
+    const skills = (c.skills || '').split(',').filter(Boolean);
+    const score = c.match_score || 0;
+    const scoreClass = score >= 70 ? 'score-high' : score >= 40 ? 'score-mid' : 'score-low';
+    const stars = score >= 90 ? '★★★★★' : score >= 75 ? '★★★★☆' : score >= 50 ? '★★★☆☆' : '★☆☆☆☆';
+
+    html += `
+      <div class="compare-card">
+        <div class="compare-card-header">
+          <div>
+            <strong>${c.name || 'Unknown'}</strong>
+            <div class="text-xs text-tertiary">${c.total_exp_years || 0} yrs exp</div>
+          </div>
+          <div>
+            <span class="score-badge ${scoreClass}">${score}%</span>
+            <div class="stars" style="font-size:12px;margin-top:2px;">${stars}</div>
+          </div>
+        </div>
+        <div class="compare-card-body">
+          <div class="flex gap-1" style="flex-wrap:wrap;margin-bottom:12px;">
+            ${skills.slice(0, 8).map(s => `<span class="tag tag-sm tag-accent">${s}</span>`).join('')}
+          </div>
+          <div class="text-xs text-tertiary mb-2">${c.email || ''}</div>
+          <a href="/candidate/${c.id}" class="btn btn-sm btn-ghost">View Profile →</a>
+        </div>
+      </div>`;
+  });
+  html += '</div>';
+
+  container.innerHTML = html;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (ids.length) loadComparison();
+});
+</script>
+{% endblock %}

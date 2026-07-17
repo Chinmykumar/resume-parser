@@ -1,0 +1,244 @@
+{% extends "base.html" %}
+{% block title %}ResumeAI – Resume Parser{% endblock %}
+{% block heading %}Resume Parser{% endblock %}
+
+{% block content %}
+<div class="flex gap-4" style="align-items: flex-start;">
+  <!-- Upload Column -->
+  <div style="flex: 1; min-width: 0;">
+    <div class="card">
+      <div class="card-header">
+        <h3>Upload Resumes</h3>
+        <span class="text-xs text-tertiary">PDF only</span>
+      </div>
+      <div class="card-body">
+        <div class="upload-zone" id="uploadZone">
+          <div id="uploadPrompt">
+            <div class="upload-zone-icon">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" width="40" height="40"><path d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5"/></svg>
+            </div>
+            <h3>Drag resumes here</h3>
+            <p>Supports PDF files up to 16MB</p>
+            <button class="btn btn-primary mt-3" onclick="document.getElementById('fileInput').click()">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M12 4v16m8-8H4"/></svg>
+              Browse Files
+            </button>
+          </div>
+          <input type="file" id="fileInput" accept=".pdf" hidden multiple>
+          <div id="uploadProgress" style="display:none;">
+            <div class="progress-bar"><div class="progress-bar-fill" id="progressFill"></div></div>
+            <div class="progress-text" id="progressStatus">Processing...</div>
+            <pre class="progress-log mt-2" id="progressLog"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recent Uploads Column -->
+  <div style="width: 380px; flex-shrink: 0;">
+    <div class="card">
+      <div class="card-header">
+        <h3>Recent Uploads</h3>
+        <span class="text-xs text-tertiary" id="uploadCount">{{ recent|length }}</span>
+      </div>
+      <div class="card-body" style="padding: 8px 20px;" id="recentList">
+        {% if recent %}
+          {% for c in recent %}
+          <a href="/candidate/{{ c.id }}" class="upload-item" style="text-decoration:none;color:inherit;">
+            <div class="upload-item-icon">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+            </div>
+            <div class="upload-item-info">
+              <div class="upload-item-name">{{ c.resume_filename or 'Unknown' }}</div>
+              <div class="upload-item-meta">{{ c.timestamp[:10] if c.timestamp else '' }}</div>
+            </div>
+            <span class="upload-item-status status-parsed">Parsed</span>
+          </a>
+          {% endfor %}
+        {% else %}
+          <div class="empty-state" style="padding:24px 0;">
+            <h3>No uploads yet</h3>
+            <p>Upload a resume to get started</p>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mt-4" id="resultCard" style="display:none;">
+  <div class="card-header">
+    <h3>Parsing Result</h3>
+    <a class="btn btn-sm btn-primary" id="viewProfileBtn">View Full Profile →</a>
+  </div>
+  <div class="card-body" id="resultBody"></div>
+</div>
+
+<script>
+let lastCandidateId = null;
+
+document.getElementById('uploadZone').addEventListener('click', (e) => {
+  if (e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT')
+    document.getElementById('fileInput').click();
+});
+
+document.getElementById('uploadZone').addEventListener('dragover', (e) => {
+  e.preventDefault();
+  document.getElementById('uploadZone').classList.add('dragover');
+});
+document.getElementById('uploadZone').addEventListener('dragleave', () => {
+  document.getElementById('uploadZone').classList.remove('dragover');
+});
+document.getElementById('uploadZone').addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.getElementById('uploadZone').classList.remove('dragover');
+  if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+});
+
+document.getElementById('fileInput').addEventListener('change', (e) => {
+  if (e.target.files.length) handleFiles(e.target.files);
+});
+
+async function handleFiles(files) {
+  for (const file of files) {
+    if (file.type !== 'application/pdf') {
+      showToast(`${file.name} is not a PDF`, 'error');
+      continue;
+    }
+    if (file.size > 16 * 1024 * 1024) {
+      showToast(`${file.name} exceeds 16MB`, 'error');
+      continue;
+    }
+    await uploadFile(file);
+  }
+}
+
+async function uploadFile(file) {
+  const prompt = document.getElementById('uploadPrompt');
+  const progress = document.getElementById('uploadProgress');
+  const fill = document.getElementById('progressFill');
+  const status = document.getElementById('progressStatus');
+  const log = document.getElementById('progressLog');
+
+  prompt.style.display = 'none';
+  progress.style.display = 'block';
+  fill.style.width = '0%';
+  log.textContent = '';
+
+  const steps = [
+    { p: 15, msg: 'Parsing PDF...' },
+    { p: 30, msg: 'Extracting text...' },
+    { p: 45, msg: 'Finding skills...' },
+    { p: 60, msg: 'Extracting experience...' },
+    { p: 75, msg: 'Calculating ATS score...' },
+    { p: 90, msg: 'Analyzing candidate...' },
+  ];
+
+  let stepIdx = 0;
+  const stepInterval = setInterval(() => {
+    if (stepIdx < steps.length) {
+      const s = steps[stepIdx];
+      fill.style.width = s.p + '%';
+      status.textContent = s.msg;
+      log.textContent += s.msg + '\n';
+      stepIdx++;
+    }
+  }, 600);
+
+  const fd = new FormData();
+  fd.append('file', file);
+
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: fd });
+    const data = await res.json();
+
+    clearInterval(stepInterval);
+    fill.style.width = '100%';
+    status.textContent = 'Complete!';
+    log.textContent += '✓ Done.\n';
+
+    if (!res.ok || data.error) {
+      showToast(data.error || 'Upload failed', 'error');
+      resetUpload();
+      return;
+    }
+
+    showToast('Resume parsed successfully', 'success');
+    lastCandidateId = data.candidate_id;
+
+    displayResult(data);
+    addToRecent(data);
+    document.getElementById('viewProfileBtn').href = `/candidate/${data.candidate_id}`;
+
+    setTimeout(resetUpload, 2000);
+  } catch (err) {
+    clearInterval(stepInterval);
+    showToast('Upload failed: ' + err.message, 'error');
+    resetUpload();
+  }
+}
+
+function resetUpload() {
+  document.getElementById('uploadPrompt').style.display = 'block';
+  document.getElementById('uploadProgress').style.display = 'none';
+  document.getElementById('fileInput').value = '';
+}
+
+function displayResult(data) {
+  const c = data.candidate || {};
+  const card = document.getElementById('resultCard');
+  const body = document.getElementById('resultBody');
+  card.style.display = 'block';
+
+  const skills = (data.skills_detected || []).map(s =>
+    `<span class="tag tag-accent tag-sm">${s}</span>`
+  ).join(' ');
+
+  const strengths = data.is_duplicate
+    ? `<div class="tag tag-warning">Duplicate of candidate #${data.duplicate_of?.id || '?'}</div>`
+    : `<div class="tag tag-success">✓ Parsed successfully</div>`;
+
+  body.innerHTML = `
+    <div class="flex items-center gap-4">
+      <div style="flex:1">
+        <h2 style="font-size:18px;font-weight:600;">${c.name || 'Unknown'}</h2>
+        <div class="text-secondary text-sm">${c.email || ''}${c.phone ? ' · ' + c.phone : ''}</div>
+        <div class="mt-2">${strengths}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:28px;font-weight:700;color:var(--accent);">${c.ats_score || 0}%</div>
+        <div class="text-xs text-tertiary">ATS Score</div>
+      </div>
+    </div>
+    <div class="mt-3">
+      ${skills}
+    </div>
+  `;
+}
+
+function addToRecent(data) {
+  const list = document.getElementById('recentList');
+  const c = data.candidate || {};
+  const empty = list.querySelector('.empty-state');
+  if (empty) list.innerHTML = '';
+
+  const item = document.createElement('a');
+  item.href = `/candidate/${data.candidate_id}`;
+  item.style.cssText = 'text-decoration:none;color:inherit;';
+  item.className = 'upload-item';
+  item.innerHTML = `
+    <div class="upload-item-icon">
+      <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+    </div>
+    <div class="upload-item-info">
+      <div class="upload-item-name">${c.resume_filename || 'Unknown'}</div>
+      <div class="upload-item-meta">Just now</div>
+    </div>
+    <span class="upload-item-status status-parsed">Parsed</span>
+  `;
+  list.prepend(item);
+  document.getElementById('uploadCount').textContent = list.querySelectorAll('.upload-item').length;
+}
+</script>
+{% endblock %}

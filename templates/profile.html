@@ -1,0 +1,400 @@
+{% extends "base.html" %}
+{% block title %}Candidate Profile – ResumeAI ATS{% endblock %}
+{% block heading %}Candidate Profile{% endblock %}
+
+{% block topbar_actions %}
+<div class="flex gap-2">
+  <button class="btn btn-sm" onclick="window.open(`/candidate/{{ cid }}`, '_blank')">
+    <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+    Export
+  </button>
+  <button class="btn btn-sm btn-danger" onclick="deleteCandidate({{ cid }})">Delete</button>
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="profileContent">
+  <div class="text-center" style="padding:60px;">
+    <div class="spinner" style="margin:0 auto 8px;"></div>
+    <div class="text-secondary">Loading profile…</div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="jdModal" style="display:none;" onclick="if(event.target===this)closeJDModal()">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-header">
+      <h2>Score Against Job Description</h2>
+      <button class="modal-close" onclick="closeJDModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <textarea class="input" id="jdInput" rows="6" placeholder="Paste job description here..."></textarea>
+      <div class="flex gap-2 mt-3">
+        <button class="btn btn-primary" onclick="scoreAgainstJD()">Calculate Score</button>
+        <button class="btn btn-ghost" onclick="closeJDModal()">Cancel</button>
+      </div>
+      <div id="jdResult" class="mt-3" style="display:none;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="questionsModal" style="display:none;" onclick="if(event.target===this)closeQuestions()">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-header">
+      <h2>Interview Questions</h2>
+      <button class="modal-close" onclick="closeQuestions()">&times;</button>
+    </div>
+    <div class="modal-body" id="questionsBody">
+      <div class="text-center text-tertiary" style="padding:20px;">
+        <div class="spinner" style="margin:0 auto 8px;"></div>
+        Generating questions…
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let candidateData = null;
+
+async function loadProfile() {
+  const container = document.getElementById('profileContent');
+  try {
+    const res = await fetch(`/api/candidates/{{ cid }}`);
+    const data = await res.json();
+    if (!res.ok || !data.candidate) {
+      container.innerHTML = '<div class="empty-state"><h3>Candidate not found</h3></div>';
+      return;
+    }
+    candidateData = data.candidate;
+    renderProfile(candidateData);
+    loadAnalysis(candidateData);
+  } catch (err) {
+    container.innerHTML = '<div class="empty-state"><h3>Failed to load profile</h3></div>';
+  }
+}
+
+function renderProfile(c) {
+  const skills = (c.skills || '').split(',').filter(Boolean);
+  const expList = c.experience_list || [];
+  const projects = c.projects_list || [];
+  const ats = c.ats_score || 0;
+  const score = c.match_score || 0;
+  const exp = c.total_exp_years || 0;
+  const stars = score >= 90 ? '★★★★★' : score >= 75 ? '★★★★☆' : score >= 50 ? '★★★☆☆' : score >= 25 ? '★★☆☆☆' : '★☆☆☆☆';
+  const starLabel = score >= 80 ? 'Strong Candidate' : score >= 60 ? 'Good Match' : score >= 40 ? 'Potential Match' : 'Below Average';
+
+  const container = document.getElementById('profileContent');
+  container.innerHTML = `
+    <!-- Header -->
+    <div class="card">
+      <div class="card-body">
+        <div class="profile-header" style="border:none;padding:0;margin:0;">
+          <div class="profile-avatar">${(c.name || '?')[0]}</div>
+          <div class="profile-info">
+            <div class="flex items-center justify-between">
+              <div>
+                <h1>${c.name || 'Unknown'}</h1>
+                <div class="profile-title">${starLabel}</div>
+              </div>
+              <div style="text-align:right;">
+                <div style="font-size:32px;font-weight:700;color:var(--accent);">${score}%</div>
+                <div style="font-size:12px;color:var(--text-tertiary);">Match Score</div>
+                <div class="stars" style="font-size:16px;margin-top:4px;">${stars}</div>
+              </div>
+            </div>
+            <div class="profile-meta">
+              ${c.email ? `<span>📧 ${c.email}</span>` : ''}
+              ${c.phone ? `<span>📞 ${c.phone}</span>` : ''}
+              ${c.linkedin ? `<a href="${c.linkedin}" target="_blank">LinkedIn</a>` : ''}
+              ${c.github ? `<a href="${c.github}" target="_blank">GitHub</a>` : ''}
+              ${c.portfolio ? `<a href="${c.portfolio}" target="_blank">Portfolio</a>` : ''}
+            </div>
+          </div>
+          <div class="profile-actions">
+            <button class="btn btn-sm" onclick="openJDModal()">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+              Score
+            </button>
+            <button class="btn btn-sm" onclick="generateQuestions()">
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+              Questions
+            </button>
+          </div>
+        </div>
+
+        <!-- Stats Row -->
+        <div class="stats-row mt-4">
+          <div class="stat" style="padding-left:0;">
+            <div class="stat-label">ATS Compatibility</div>
+            <div class="stat-value" style="color:var(--accent);">${ats}%</div>
+            <div class="stat-desc">Format & completeness</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Total Experience</div>
+            <div class="stat-value">${exp} yrs</div>
+            <div class="stat-desc">Estimated from resume</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Skills Detected</div>
+            <div class="stat-value">${skills.length}</div>
+            <div class="stat-desc">Across all categories</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Analysis Box -->
+    <div class="analysis-box mt-4" id="analysisBox">
+      <div class="flex items-center justify-between mb-3">
+        <h3>AI Analysis</h3>
+        <div class="spinner" id="analysisSpinner"></div>
+      </div>
+      <div id="analysisContent">
+        <div class="text-tertiary text-sm">Analyzing candidate profile...</div>
+      </div>
+    </div>
+
+    <!-- Profile Grid -->
+    <div class="profile-grid mt-4">
+      <!-- Summary -->
+      ${c.summary ? `
+      <div class="card profile-grid-full">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Summary</h3>
+            <p class="text-sm" style="line-height:1.6;">${c.summary}</p>
+          </div>
+        </div>
+      </div>` : ''}
+
+      <!-- Skills -->
+      <div class="card">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Skills</h3>
+            <div class="skill-list">${skills.map(s => `<span class="tag tag-accent">${s}</span>`).join('')}</div>
+          </div>
+          <div class="profile-section mt-3">
+            <h3>Missing Skills</h3>
+            <div class="skill-list" id="missingSkillsList">
+              <span class="text-tertiary text-sm">Run job description scoring to identify gaps</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Experience -->
+      <div class="card">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Experience</h3>
+            ${expList.length ? expList.map(e => `
+              <div class="exp-item">
+                <h4>${e.title || 'Role'}</h4>
+                ${e.company ? `<div class="exp-company">${e.company}</div>` : ''}
+                ${e.date ? `<div class="exp-date">${e.date}</div>` : ''}
+                ${e.description ? `<p>${e.description}</p>` : ''}
+              </div>
+            `).join('') : '<div class="text-tertiary text-sm">No experience entries parsed</div>'}
+          </div>
+        </div>
+      </div>
+
+      <!-- Education -->
+      <div class="card">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Education</h3>
+            ${c.education ? c.education.split(';').filter(Boolean).map(e => `<div class="text-sm" style="padding:4px 0;">${e.trim()}</div>`).join('') : '<div class="text-tertiary text-sm">Not found</div>'}
+          </div>
+        </div>
+      </div>
+
+      <!-- Projects -->
+      <div class="card">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Projects</h3>
+            ${projects.length ? projects.map(p => `
+              <div class="exp-item">
+                <h4>${p.title || p.name || 'Project'}</h4>
+                ${p.description ? `<p>${p.description}</p>` : ''}
+              </div>
+            `).join('') : '<div class="text-tertiary text-sm">Not found</div>'}
+          </div>
+        </div>
+      </div>
+
+      <!-- Certifications -->
+      <div class="card">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Certifications</h3>
+            ${c.certifications ? c.certifications.split(';').filter(Boolean).map(cert => `<div class="text-sm" style="padding:4px 0;">${cert.trim()}</div>`).join('') : '<div class="text-tertiary text-sm">Not found</div>'}
+          </div>
+        </div>
+      </div>
+
+      <!-- Achievements -->
+      <div class="card">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Achievements</h3>
+            ${c.achievements ? c.achievements.split(';').filter(Boolean).map(a => `<div class="text-sm" style="padding:4px 0;">${a.trim()}</div>`).join('') : '<div class="text-tertiary text-sm">Not found</div>'}
+          </div>
+        </div>
+      </div>
+
+      <!-- Confidence -->
+      <div class="card profile-grid-full">
+        <div class="card-body">
+          <div class="profile-section">
+            <h3>Parsing Confidence</h3>
+            <div class="confidence-grid">
+              <div class="confidence-item">
+                <div class="confidence-value" style="color:${c.name ? 'var(--success)' : 'var(--danger)'}">${c.name ? '100' : '0'}%</div>
+                <div class="confidence-label">Contact</div>
+              </div>
+              <div class="confidence-item">
+                <div class="confidence-value" style="color:${c.email ? 'var(--success)' : 'var(--danger)'}">${c.email ? '100' : '0'}%</div>
+                <div class="confidence-label">Email</div>
+              </div>
+              <div class="confidence-item">
+                <div class="confidence-value" style="color:${skills.length > 3 ? 'var(--success)' : 'var(--warning)'}">${Math.min(skills.length * 10, 100)}%</div>
+                <div class="confidence-label">Skills</div>
+              </div>
+              <div class="confidence-item">
+                <div class="confidence-value" style="color:${expList.length ? 'var(--success)' : 'var(--danger)'}">${expList.length ? '80' : '0'}%</div>
+                <div class="confidence-label">Experience</div>
+              </div>
+              <div class="confidence-item">
+                <div class="confidence-value" style="color:${c.education ? 'var(--success)' : 'var(--warning)'}">${c.education ? '90' : '20'}%</div>
+                <div class="confidence-label">Education</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function loadAnalysis(c) {
+  try {
+    const res = await fetch(`/api/analyze/{{ cid }}`);
+    const data = await res.json();
+    document.getElementById('analysisSpinner').style.display = 'none';
+    renderAnalysis(data, c);
+  } catch {
+    document.getElementById('analysisSpinner').style.display = 'none';
+    document.getElementById('analysisContent').innerHTML = '<div class="text-tertiary text-sm">Analysis unavailable</div>';
+  }
+}
+
+function renderAnalysis(data, c) {
+  const content = document.getElementById('analysisContent');
+  let html = `<p class="text-sm mb-3" style="line-height:1.6;">${data.summary || ''}</p>`;
+
+  if (data.strengths?.length) {
+    html += '<h3 class="mb-2" style="font-size:13px;color:var(--success);font-weight:600;">Strengths</h3>';
+    data.strengths.forEach(s => {
+      html += `<div class="strength-item"><svg fill="none" viewBox="0 0 24 24" stroke="var(--success)" stroke-width="2" width="16" height="16"><path d="M5 13l4 4L19 7"/></svg>${s}</div>`;
+    });
+  }
+
+  if (data.weaknesses?.length) {
+    html += '<h3 class="mt-3 mb-2" style="font-size:13px;color:var(--danger);font-weight:600;">Weaknesses</h3>';
+    data.weaknesses.forEach(w => {
+      html += `<div class="strength-item"><svg fill="none" viewBox="0 0 24 24" stroke="var(--danger)" stroke-width="2" width="16" height="16"><path d="M6 18L18 6M6 6l12 12"/></svg>${w}</div>`;
+    });
+  }
+
+  if (data.improvement_tips?.length) {
+    html += '<h3 class="mt-3 mb-2" style="font-size:13px;color:var(--accent);font-weight:600;">Improvement Tips</h3>';
+    data.improvement_tips.forEach(t => {
+      html += `<div class="text-sm" style="padding:4px 0;">→ ${t}</div>`;
+    });
+  }
+
+  content.innerHTML = html;
+}
+
+function openJDModal() {
+  document.getElementById('jdModal').style.display = 'flex';
+}
+
+function closeJDModal() {
+  document.getElementById('jdModal').style.display = 'none';
+  document.getElementById('jdResult').style.display = 'none';
+}
+
+async function scoreAgainstJD() {
+  const jd = document.getElementById('jdInput').value.trim();
+  if (!jd) { showToast('Enter a job description', 'info'); return; }
+
+  const res = await fetch(`/api/score/{{ cid }}`, {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({job_description: jd})
+  });
+  const data = await res.json();
+
+  const result = document.getElementById('jdResult');
+  result.style.display = 'block';
+  const scoreClass = data.score >= 70 ? 'score-high' : data.score >= 40 ? 'score-mid' : 'score-low';
+
+  let html = `
+    <div class="flex items-center gap-4">
+      <div style="font-size:36px;font-weight:700;" class="${scoreClass}">${data.score}%</div>
+      <div><strong>Match Score</strong></div>
+    </div>`;
+
+  if (data.missing_skills?.length) {
+    html += '<div class="mt-3"><strong class="text-sm">Missing Skills:</strong><div class="flex gap-1 mt-1" style="flex-wrap:wrap;">';
+    data.missing_skills.forEach(s => { html += `<span class="tag tag-sm tag-danger">${s}</span>`; });
+    html += '</div></div>';
+  }
+
+  result.innerHTML = html;
+}
+
+async function generateQuestions() {
+  document.getElementById('questionsModal').style.display = 'flex';
+  try {
+    const res = await fetch(`/api/analyze/{{ cid }}`);
+    const data = await res.json();
+    const qs = data.interview_questions || [];
+    const body = document.getElementById('questionsBody');
+    if (!qs.length) {
+      body.innerHTML = '<div class="text-tertiary text-sm">No questions generated</div>';
+      return;
+    }
+    body.innerHTML = qs.map((q, i) => `
+      <div style="padding:10px 0;border-bottom:1px solid var(--border);">
+        <div style="display:flex;align-items:flex-start;gap:8px;">
+          <span class="tag tag-sm tag-accent" style="flex-shrink:0;">${q.category || 'General'}</span>
+          <div>
+            <div class="text-sm">${i+1}. ${q.question}</div>
+            <div class="text-xs text-tertiary mt-1">${q.difficulty || 'medium'}</div>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  } catch {
+    document.getElementById('questionsBody').innerHTML = '<div class="text-tertiary">Failed to generate questions</div>';
+  }
+}
+
+function closeQuestions() {
+  document.getElementById('questionsModal').style.display = 'none';
+}
+
+async function deleteCandidate(cid) {
+  if (!confirm('Delete this candidate?')) return;
+  await fetch(`/api/candidates/${cid}`, {method:'DELETE'});
+  showToast('Candidate deleted', 'success');
+  setTimeout(() => window.location.href='/candidates', 500);
+}
+
+document.addEventListener('DOMContentLoaded', loadProfile);
+</script>
+{% endblock %}

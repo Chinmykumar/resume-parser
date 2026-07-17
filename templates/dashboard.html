@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Candidates – ResumeAI ATS{% endblock %}
+{% block heading %}Candidates{% endblock %}
+
+{% block topbar_actions %}
+<div class="flex gap-2 items-center">
+  <input class="input" style="width:200px;" id="searchInput" placeholder="Search name, email, skill…">
+  <select class="input" style="width:auto;" id="sortSelect">
+    <option value="match_score">Match Score</option>
+    <option value="timestamp">Latest</option>
+    <option value="name">Name</option>
+    <option value="total_exp_years">Experience</option>
+    <option value="ats_score">ATS Score</option>
+  </select>
+  <button class="btn btn-primary btn-sm" onclick="loadCandidates()">
+    <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+    Search
+  </button>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="flex items-center justify-between mb-3">
+  <div class="flex gap-4 items-center">
+    <div class="flex gap-2 items-center text-sm" id="filterSkills">
+      <span class="tag tag-sm" data-skill="" style="cursor:pointer;font-weight:600;">All</span>
+    </div>
+  </div>
+  <div class="flex gap-2">
+    <a href="/compare" class="btn btn-sm btn-ghost">Compare</a>
+  </div>
+</div>
+
+<div class="card" id="tableCard">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Skills</th>
+          <th>Experience</th>
+          <th>ATS Score</th>
+          <th>Match</th>
+          <th>Rating</th>
+          <th>Uploaded</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="candidatesBody">
+        <tr><td colspan="8" class="text-center text-tertiary" style="padding:40px;">
+          <div class="spinner" style="margin:0 auto 8px;"></div>
+          Loading…
+        </td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+let allCandidates = [];
+let searchTimer;
+
+document.getElementById('searchInput').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadCandidates, 300);
+});
+document.getElementById('sortSelect').addEventListener('change', loadCandidates);
+
+async function loadCandidates() {
+  const tbody = document.getElementById('candidatesBody');
+  tbody.innerHTML = '<tr><td colspan="8" class="text-center text-tertiary" style="padding:40px;"><div class="spinner" style="margin:0 auto 8px;"></div>Loading…</td></tr>';
+
+  const q = document.getElementById('searchInput').value.trim();
+  const sort = document.getElementById('sortSelect').value;
+
+  try {
+    let url;
+    if (q) {
+      url = `/api/search?q=${encodeURIComponent(q)}`;
+    } else {
+      url = `/api/candidates?sort=${sort}&order=DESC`;
+    }
+    const res = await fetch(url);
+    const data = await res.json();
+    allCandidates = data.candidates || [];
+    renderCandidates(allCandidates);
+    updateSkillFilters(allCandidates);
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-tertiary" style="padding:40px;">Failed to load candidates</td></tr>`;
+  }
+}
+
+function renderCandidates(candidates) {
+  const tbody = document.getElementById('candidatesBody');
+  if (!candidates.length) {
+    tbody.innerHTML = '<tr><td colspan="8" class="empty-state" style="padding:40px;"><h3>No candidates found</h3><p>Upload resumes to see them here</p></td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = candidates.map(c => {
+    const skills = (c.skills || '').split(',').filter(Boolean).slice(0, 5);
+    const score = c.match_score || 0;
+    const ats = c.ats_score || 0;
+    const exp = c.total_exp_years || 0;
+    const scoreClass = score >= 70 ? 'score-high' : score >= 40 ? 'score-mid' : 'score-low';
+    const stars = score >= 90 ? '★★★★★' : score >= 75 ? '★★★★☆' : score >= 50 ? '★★★☆☆' : score >= 25 ? '★★☆☆☆' : '★☆☆☆☆';
+    const date = c.timestamp ? c.timestamp.slice(0, 10) : '—';
+    const checked = window.selectedCompare?.includes(c.id) ? 'checked' : '';
+
+    return `<tr>
+      <td>
+        <a href="/candidate/${c.id}" style="font-weight:500;color:var(--text);text-decoration:none;">${c.name || 'Unknown'}</a>
+        <div class="text-xs text-tertiary">${c.email || ''}</div>
+      </td>
+      <td><div class="flex gap-1" style="flex-wrap:wrap;">${skills.map(s => `<span class="tag tag-sm tag-accent">${s.trim()}</span>`).join('')}</div></td>
+      <td class="text-sm">${exp} yrs</td>
+      <td><span class="score-badge ${ats >= 70 ? 'score-high' : ats >= 40 ? 'score-mid' : 'score-low'}">${ats}%</span></td>
+      <td><span class="score-badge ${scoreClass}">${score}%</span></td>
+      <td><span class="stars">${stars}</span></td>
+      <td class="text-sm text-tertiary">${date}</td>
+      <td><input type="checkbox" class="compare-cb" value="${c.id}" ${checked} onchange="toggleCompare(${c.id})"></td>
+    </tr>`;
+  }).join('');
+}
+
+function updateSkillFilters(candidates) {
+  const container = document.getElementById('filterSkills');
+  const skillSet = new Set();
+  candidates.forEach(c => {
+    (c.skills || '').split(',').forEach(s => { const t = s.trim(); if (t) skillSet.add(t); });
+  });
+  const skills = Array.from(skillSet).sort().slice(0, 15);
+  let html = '<span class="tag tag-sm" data-skill="" style="cursor:pointer;font-weight:600;">All</span>';
+  skills.forEach(s => {
+    html += `<span class="tag tag-sm" data-skill="${s}" style="cursor:pointer;">${s}</span>`;
+  });
+  container.innerHTML = html;
+  container.querySelectorAll('[data-skill]').forEach(el => {
+    el.addEventListener('click', () => {
+      const skill = el.dataset.skill;
+      if (skill) {
+        fetch(`/api/search?skill=${encodeURIComponent(skill)}`).then(r => r.json()).then(d => renderCandidates(d.candidates || []));
+      } else {
+        renderCandidates(allCandidates);
+      }
+      container.querySelectorAll('[data-skill]').forEach(e => e.style.fontWeight = e.dataset.skill === skill ? '600' : '');
+    });
+  });
+}
+
+window.selectedCompare = [];
+function toggleCompare(id) {
+  const idx = window.selectedCompare.indexOf(id);
+  if (idx > -1) window.selectedCompare.splice(idx, 1);
+  else window.selectedCompare.push(id);
+}
+
+document.addEventListener('DOMContentLoaded', loadCandidates);
+</script>
+{% endblock %}
